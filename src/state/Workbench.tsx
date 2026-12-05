@@ -27,7 +27,7 @@ export type Tool =
   | 'place-J'
   | 'place-GND';
 
-export type TabKey = 'inspect' | 'solve' | 'notebook' | 'bench';
+export type TabKey = 'inspect' | 'solve' | 'notebook' | 'bench' | 'diagnosis';
 
 export interface Probe {
   id: string;

@@ -1,11 +1,13 @@
 /** 应用外壳：顶部工具条、画布、右侧标签页（检查/求解/实验簿/基准）、快捷键与全局提示。 */
 import { useEffect } from 'react';
 import { WorkbenchProvider, useWorkbench, type Tool } from './state/Workbench';
+import { DiagnosisProvider } from './state/DiagnosisSession';
 import CircuitCanvas from './canvas/CircuitCanvas';
 import InspectorPanel from './panels/InspectorPanel';
 import SolvePanel from './panels/SolvePanel';
 import NotebookPanel from './panels/NotebookPanel';
 import BenchmarkPanel from './panels/BenchmarkPanel';
+import DiagnosisPanel from './panels/DiagnosisPanel';
 
 const TOOLS: { tool: Tool; label: string; title: string; color?: string }[] = [
   { tool: 'select', label: '选择/拖动', title: '选择、拖动元件与导线，Delete 删除' },
@@ -109,12 +111,20 @@ function Shell() {
             <button className={`tab ${wb.tab === 'bench' ? 'active' : ''}`} onClick={() => wb.setTab('bench')}>
               64节点基准
             </button>
+            <button className={`tab ${wb.tab === 'diagnosis' ? 'active' : ''}`} onClick={() => wb.setTab('diagnosis')}>
+              主动诊断
+            </button>
           </nav>
           <div className="tab-content">
             {wb.tab === 'inspect' && <InspectorPanel />}
             {wb.tab === 'solve' && <SolvePanel />}
             {wb.tab === 'notebook' && <NotebookPanel />}
             {wb.tab === 'bench' && <BenchmarkPanel />}
+            {wb.tab === 'diagnosis' && (
+              <DiagnosisProvider>
+                <DiagnosisPanel />
+              </DiagnosisProvider>
+            )}
           </div>
         </aside>
       </div>

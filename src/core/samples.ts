@@ -1,9 +1,11 @@
 /**
  * 内置电路草稿：基础分压样例、实验簿对照四案（交叉无结点 / 浮支路 /
- * 并联同压源 / 矛盾源）、交叉加结点对照案，以及 64 节点电压源树生成器。
+ * 并联同压源 / 矛盾源）、交叉加结点对照案、64 节点电压源树生成器，
+ * 以及主动诊断教学用的四支路互不耦合分压网络与八个命名假设。
  * 所有样例只提供“草稿 + 精确数值”，测量结果一律由 solver 现场求解得到。
  */
 import type { CircuitDraft, CircuitComponent, GroundMark, Junction, PortRef, Vec, Wire } from './types';
+import type { DiagnosisExperiment, FaultHypothesis, VoltagePoint } from './diagnosis';
 
 export class DraftBuilder {
   draft: CircuitDraft = { version: 1, components: [], junctions: [], grounds: [], wires: [] };
@@ -352,4 +354,99 @@ export const BUILTIN_CASES: BuiltinCase[] = [
 
 export function buildInitialDraft(): CircuitDraft {
   return buildBasicDividerDraft();
+}
+
+// ---------- 主动诊断教学样例：四条互不耦合分压支路 + 八个命名假设 ----------
+
+/**
+ * 四支路分压网络的几何约定（电气上四条支路互不耦合，仅共用 1V 源与地母线）：
+ * - 最左 V1=1V：p 接顶母线 JTop，q 接地；顶母线逐段连到四列顶端 JT0..JT3。
+ * - 每列 i：上阻 RU_i=1000Ω 竖直接 JT_i→中点 JP_i（测点 P_i），
+ *   下阻 RD_i 竖直接 JP_i→底端 JB_i；底母线串联回地。
+ * - 基础草稿下阻全部 1000Ω；假设把对应下阻替换为 3000Ω。
+ * - 位 0（RD=1000）：P_i = 1000/(1000+1000) = 1/2 V；
+ *   位 1（RD=3000）：P_i = 3000/(1000+3000) = 3/4 V。
+ */
+export const FOUR_DIVIDER_POINT_IDS = ['P0', 'P1', 'P2', 'P3'] as const;
+export const FOUR_DIVIDER_BIT_PATTERNS = [
+  '0000', '0001', '0010', '0100', '1111', '1110', '1101', '1011',
+] as const;
+
+export function buildFourDividerDraft(): CircuitDraft {
+  const b = new DraftBuilder();
+  const xs = [180, 360, 540, 720];
+  const yTop = 120;
+  const yMid = 300;
+  const yBottom = 480;
+
+  // 1V 源在最左，p 上 q 下；上下母线各自接地/接顶。
+  const gSrc = b.ground(80, yBottom, { id: 'Gsrc' });
+  const gBus = b.ground(800, yBottom, { id: 'Gbus' });
+  const jTop = b.junction(80, yTop, { id: 'JTop', name: '1V 顶母线' });
+  const v1 = b.comp('V', 80, (yTop + yBottom) / 2, '1', { id: 'V1', rotation: 90, name: 'V1 1V' });
+  b.wire(DraftBuilder.tp(v1, 'p'), DraftBuilder.jp(jTop), [], { id: 'W_V1p' });
+  b.wire(DraftBuilder.tp(v1, 'q'), DraftBuilder.gp(gSrc), [], { id: 'W_V1q' });
+
+  const jt: Junction[] = [];
+  const jp: Junction[] = [];
+  const jb: Junction[] = [];
+  for (let i = 0; i < 4; i++) {
+    const x = xs[i];
+    jt.push(b.junction(x, yTop, { id: `JT${i}`, name: `支路 ${i} 顶端` }));
+    jp.push(b.junction(x, yMid, { id: `JP${i}`, name: `P${i} 分压中点` }));
+    jb.push(b.junction(x, yBottom, { id: `JB${i}`, name: `支路 ${i} 底端` }));
+
+    const ru = b.comp('R', x, (yTop + yMid) / 2, '1000', { id: `RU${i}`, rotation: 90, name: `RU${i} 上阻 1kΩ` });
+    const rd = b.comp('R', x, (yMid + yBottom) / 2, '1000', { id: `RD${i}`, rotation: 90, name: `RD${i} 下阻 1kΩ` });
+    b.wire(DraftBuilder.jp(jt[i]), DraftBuilder.tp(ru, 'p'), [], { id: `W_RU${i}p` });
+    b.wire(DraftBuilder.tp(ru, 'q'), DraftBuilder.jp(jp[i]), [], { id: `W_RU${i}q` });
+    b.wire(DraftBuilder.jp(jp[i]), DraftBuilder.tp(rd, 'p'), [], { id: `W_RD${i}p` });
+    b.wire(DraftBuilder.tp(rd, 'q'), DraftBuilder.jp(jb[i]), [], { id: `W_RD${i}q` });
+  }
+
+  // 顶母线：JTop -> JT0 -> ... -> JT3；底母线：Gsrc -> JB0 -> ... -> JB3 -> Gbus。
+  b.wire(DraftBuilder.jp(jTop), DraftBuilder.jp(jt[0]), [], { id: 'W_TOP0' });
+  for (let i = 1; i < 4; i++) {
+    b.wire(DraftBuilder.jp(jt[i - 1]), DraftBuilder.jp(jt[i]), [], { id: `W_TOP${i}` });
+  }
+  b.wire(DraftBuilder.gp(gSrc), DraftBuilder.jp(jb[0]), [], { id: 'W_BOT0' });
+  for (let i = 1; i < 4; i++) {
+    b.wire(DraftBuilder.jp(jb[i - 1]), DraftBuilder.jp(jb[i]), [], { id: `W_BOT${i}` });
+  }
+  b.wire(DraftBuilder.jp(jb[3]), DraftBuilder.gp(gBus), [], { id: 'W_BOTG' });
+  return b.draft;
+}
+
+/**
+ * 主动诊断实验定义：8 个命名假设（题面指定的八个四位状态），
+ * 每位对应一条支路的下阻取值（0=1kΩ→1/2V，1=3kΩ→3/4V）；
+ * 测点 P0..P3 固定到四条支路的中点连接身份。
+ * 注意：这里只声明电路/假设/测点，不预存任何“正确测点序列”，
+ * 贪心路径与诊断树都由 diagnosis.ts 现场计算。
+ */
+export function buildFourDividerExperiment(): DiagnosisExperiment {
+  const baseDraft = buildFourDividerDraft();
+  const hypotheses: FaultHypothesis[] = FOUR_DIVIDER_BIT_PATTERNS.map((pattern) => {
+    const replacements: Record<string, string> = {};
+    for (let i = 0; i < 4; i++) {
+      replacements[`RD${i}`] = pattern[i] === '1' ? '3000' : '1000';
+    }
+    return {
+      id: `H${pattern}`,
+      name: `假设 ${pattern}`,
+      replacements,
+      note: `下阻状态 ${pattern}：位 1 的支路下阻为 3kΩ（中点 3/4V），位 0 为 1kΩ（中点 1/2V）`,
+    };
+  });
+  const points: VoltagePoint[] = FOUR_DIVIDER_POINT_IDS.map((id, i) => ({
+    id,
+    label: `${id} 支路${i}中点`,
+    ref: { kind: 'junction', junctionId: `JP${i}` },
+  }));
+  return {
+    name: '四支路分压诊断（8 假设 / 4 测点）',
+    baseDraft,
+    hypotheses,
+    points,
+  };
 }
